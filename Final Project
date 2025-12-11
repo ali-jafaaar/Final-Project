@@ -1,0 +1,405 @@
+import pandas as pd
+import numpy as np
+from sklearn.model_selection import train_test_split
+
+
+
+
+# REMOVED: RandomForestClassifier, LogisticRegression
+from sklearn.metrics import accuracy_score, classification_report, confusion_matrix, roc_curve, auc, precision_recall_curve 
+import matplotlib.pyplot as plt
+import os
+import glob
+import time
+
+
+
+
+
+# NEW IMPORTS for Deep Learning
+import tensorflow as tf
+from tensorflow.keras import models, layers, optimizers
+
+
+
+
+
+# Configuration & Constants
+DATA_DIR = "./customer_datasets"
+TEST_SIZE = 0.2
+RANDOM_STATE = 42
+EPOCHS = 50          # Epochs for DNN training
+BATCH_SIZE = 32      # Batch size for DNN training
+
+print("=" * 70)
+print("CUSTOMER PURCHASE PREDICTION SYSTEM (Deep Learning)")
+print("=" * 70)
+
+
+
+
+# Data Loading & Validation 
+print("\n--- 2. Data Loading & Validation ---")
+
+# Get path from user (or use default)
+dataset_path = input("Enter the path to your customer datasets folder (or press Enter for default): ").strip()
+if not dataset_path:
+    dataset_path = DATA_DIR
+    print(f"Using default path: {dataset_path}")
+else:
+    print(f"Using path: {dataset_path}")
+
+if not os.path.exists(dataset_path):
+    print(f"\nERROR: Path does not exist: {dataset_path}")
+    exit()
+
+
+
+
+# Find and validate files
+print("Searching for CSV files...")
+csv_files = glob.glob(os.path.join(dataset_path, "*.csv"))
+
+if not csv_files:
+    print(f"\nERROR: No CSV files found in {dataset_path}")
+    exit()
+
+dataset_info = []
+required_cols = ['time_on_site', 'pages_viewed', 'ads_clicked', 'age', 'income', 'buy']
+
+for filepath in csv_files:
+    try:
+        df_temp = pd.read_csv(filepath)
+        if all(col in df_temp.columns for col in required_cols):
+            dataset_info.append({
+                'num': len(dataset_info) + 1,
+                'filepath': filepath,
+                'filename': os.path.basename(filepath),
+                'samples': len(df_temp),
+                'buy_rate': (df_temp['buy'].sum() / len(df_temp)) * 100
+            })
+        else:
+            print(f"Skipping {os.path.basename(filepath)} - missing required columns")
+    except Exception as e:
+        print(f"Error reading {os.path.basename(filepath)}: {e}")
+
+if not dataset_info:
+    print("\nERROR: No valid datasets found!")
+    exit()
+
+
+
+
+# Display options
+print(f"\nFound {len(dataset_info)} valid dataset(s).")
+print("\n" + "=" * 70)
+print(f"{'#':<4} {'Filename':<35} {'Customers':<12} {'Buy Rate':<12}")
+print("-" * 70)
+
+for info in dataset_info:
+    print(f"{info['num']:<4} {info['filename']:<35} {info['samples']:<12} {info['buy_rate']:<11.1f}%")
+
+print("\n" + "=" * 70)
+
+
+
+
+# Select dataset
+while True:
+    try:
+        choice = int(input(f"\nEnter dataset number (1-{len(dataset_info)}) to train on: "))
+        if 1 <= choice <= len(dataset_info):
+            break
+        else:
+            print(f"Please enter a number between 1 and {len(dataset_info)}")
+    except ValueError:
+        print("Please enter a valid number")
+    except KeyboardInterrupt:
+        print("\n\nOperation cancelled by user")
+        exit()
+
+selected_file = dataset_info[choice - 1]['filepath']
+selected_filename = dataset_info[choice - 1]['filename']
+df = pd.read_csv(selected_file)
+print(f"\nSelected dataset: {selected_filename}. Loaded {len(df)} records.")
+
+
+
+
+# Data Preparation & Split
+print("\n--- 3. Data Preparation & Split ---")
+
+X = df[['time_on_site', 'pages_viewed', 'ads_clicked', 'age', 'income']]
+y = df['buy']
+
+X_train, X_test, y_train, y_test = train_test_split(
+    X, y, test_size=TEST_SIZE, random_state=RANDOM_STATE, stratify=y
+)
+
+
+
+
+# Convert data to NumPy arrays for TensorFlow compatibility
+X_train, X_test, y_train, y_test = X_train.values, X_test.values, y_train.values, y_test.values
+
+print(f"Features shape: {X_train.shape}")
+print(f"Training set: {len(X_train)} samples | Testing set: {len(X_test)} samples")
+print(f"Purchase Rate in Training Set: {y_train.mean()*100:.1f}%")
+
+# Model Architecture (Deep Neural Network)
+def build_dnn_model(input_shape):
+    """Creates a Deep Neural Network (DNN) for binary classification."""
+    model = models.Sequential([
+        # Input Layer: Must match the number of features (5)
+        layers.Dense(64, activation='relu', input_shape=(input_shape,)),
+        
+        # Hidden Layer 1
+        layers.Dense(32, activation='relu'),
+        layers.Dropout(0.2), 
+        
+        # Hidden Layer 2
+        layers.Dense(16, activation='relu'),
+        
+        # Output Layer: Single neuron with 'sigmoid' for binary probability
+        layers.Dense(1, activation='sigmoid')
+    ])
+    
+    # Compile the model
+    model.compile(optimizer=optimizers.Adam(learning_rate=0.001), # Explicit learning rate
+                  loss='binary_crossentropy',
+                  metrics=['accuracy'])
+    return model
+
+INPUT_FEATURE_COUNT = X_train.shape[1] 
+dnn_model = build_dnn_model(INPUT_FEATURE_COUNT)
+
+
+
+
+
+# Training Process
+print("\n--- 5. Training Process ---")
+print(f"Initiating Deep Neural Network training for {EPOCHS} epochs...")
+
+
+history = dnn_model.fit(
+    X_train, y_train,
+    epochs=EPOCHS,
+    batch_size=BATCH_SIZE,
+    validation_data=(X_test, y_test),
+    verbose=1 # Show progress epoch by epoch
+)
+print("\nDeep Neural Network training complete.")
+final_model = dnn_model
+
+
+
+
+
+# Model Evaluation
+print("\n--- 6. Model Evaluation & Diagnostics ---")
+
+
+
+
+
+# Predict probabilities using the DNN model
+probs_dnn = final_model.predict(X_test).flatten()
+
+
+
+
+# Convert probabilities to binary predictions (0 or 1)
+pred_dnn = (probs_dnn > 0.5).astype(int)
+
+
+
+
+# Calculate metrics
+acc_dnn = accuracy_score(y_test, pred_dnn)
+cm = confusion_matrix(y_test, pred_dnn)
+
+print("\n" + "=" * 70)
+print("MODEL PERFORMANCE SUMMARY")
+print("=" * 70)
+
+print(f"Deep Neural Network Accuracy: {acc_dnn:.4f} ({acc_dnn*100:.2f}%)")
+print(f"The DNN is the single best model being evaluated.")
+best_model = "Deep Neural Network"
+
+print("\n" + "-" * 70)
+print("DEEP NEURAL NETWORK - Detailed Classification Report:")
+print("-" * 70)
+print(classification_report(y_test, pred_dnn, target_names=['No Buy', 'Buy']))
+
+
+
+
+
+# Diagnostic Visualizations
+print("\n--- 7. Diagnostic Visualizations ---")
+print("Generating advanced performance plots...")
+
+
+
+
+
+# ROC Curve data
+fpr_dnn, tpr_dnn, _ = roc_curve(y_test, probs_dnn)
+roc_auc_dnn = auc(fpr_dnn, tpr_dnn)
+
+
+
+
+
+# PR Curve data
+precision_dnn, recall_dnn, _ = precision_recall_curve(y_test, probs_dnn)
+
+fig, axes = plt.subplots(2, 2, figsize=(14, 10))
+fig.suptitle(f'Diagnostic Performance Analysis - {selected_filename}', fontsize=16, fontweight='bold')
+
+
+
+
+
+# Plot 1: Training Loss vs. Validation Loss (DNN specific)
+axes[0, 0].plot(history.history['loss'], label='Training Loss', color='darkred')
+axes[0, 0].plot(history.history['val_loss'], label='Validation Loss', color='darkorange')
+axes[0, 0].set_xlabel('Epoch')
+axes[0, 0].set_ylabel('Loss (Binary Crossentropy)')
+axes[0, 0].set_title('DNN Training vs. Validation Loss')
+axes[0, 0].legend()
+axes[0, 0].grid(axis='y', alpha=0.3)
+
+
+
+
+# Plot 2: ROC Curve
+axes[0, 1].plot(fpr_dnn, tpr_dnn, color='navy', lw=2, label=f'DNN (AUC = {roc_auc_dnn:.4f})')
+axes[0, 1].plot([0, 1], [0, 1], color='gray', lw=1, linestyle='--')
+axes[0, 1].set_xlim([0.0, 1.0])
+axes[0, 1].set_ylim([0.0, 1.05])
+axes[0, 1].set_xlabel('False Positive Rate (FPR)')
+axes[0, 1].set_ylabel('True Positive Rate (TPR / Recall)')
+axes[0, 1].set_title('Receiver Operating Characteristic (ROC) Curve')
+axes[0, 1].legend(loc="lower right")
+axes[0, 1].grid(True)
+
+
+
+
+# Plot 3: Confusion Matrix Heatmap
+axes[1, 0].imshow(cm, cmap='bone_r', alpha=0.8)
+axes[1, 0].set_xticks([0, 1])
+axes[1, 0].set_yticks([0, 1])
+axes[1, 0].set_xticklabels(['Class 0 (No Buy)', 'Class 1 (Buy)'])
+axes[1, 0].set_yticklabels(['Class 0 (Actual)', 'Class 1 (Actual)'])
+axes[1, 0].set_xlabel('Predicted Class')
+axes[1, 0].set_ylabel('True Class Label')
+axes[1, 0].set_title('Confusion Matrix - Raw Counts') 
+
+for i in range(2):
+    for j in range(2):
+        axes[1, 0].text(j, i, str(cm[i, j]), ha='center', va='center', 
+                        fontsize=20, fontweight='bold', color='black')
+
+
+
+
+
+
+# Plot 4: Precision-Recall Curve
+axes[1, 1].plot(recall_dnn, precision_dnn, color='green', lw=2, label='Deep Neural Network')
+axes[1, 1].set_xlabel('Recall')
+axes[1, 1].set_ylabel('Precision')
+axes[1, 1].set_ylim([0.0, 1.05])
+axes[1, 1].set_xlim([0.0, 1.0])
+axes[1, 1].set_title('Precision-Recall Curve (Focus on Minority Class)')
+axes[1, 1].legend(loc="lower left")
+axes[1, 1].grid(True)
+
+plt.tight_layout()
+plt.show()
+print("Visualizations generated.")
+
+
+
+
+
+# Real-Time Inference (New Customer Prediction)
+print("\n--- 8. Real-Time Inference ---")
+print("Executing prediction sequence for new customers...")
+
+
+
+
+
+# Generate test customers based on dataset characteristics
+np.random.seed(999)
+test_customers = [
+    {
+        'time': float(np.random.uniform(25, 35)), 'pages': int(np.random.randint(8, 12)), 
+        'clicks': int(np.random.randint(2, 4)), 'age': int(np.random.randint(25, 35)), 
+        'income': int(np.random.randint(650, 750)), 'name': 'High Engagement Customer'
+    },
+    {
+        'time': float(np.random.uniform(5, 10)), 'pages': int(np.random.randint(1, 3)), 
+        'clicks': 0, 'age': int(np.random.randint(40, 50)), 
+        'income': int(np.random.randint(350, 450)), 'name': 'Low Engagement Customer'
+    },
+    {
+        'time': float(np.random.uniform(45, 55)), 'pages': int(np.random.randint(13, 18)), 
+        'clicks': int(np.random.randint(4, 6)), 'age': int(np.random.randint(28, 38)), 
+        'income': int(np.random.randint(1000, 1300)), 'name': 'Premium Customer'
+    },
+]
+
+def get_recommendation(features):
+    # Logic based on feature values
+    time, pages, clicks, age, income = features
+    tips = []
+    if clicks == 0: tips.append("Show personalized ads — customer hasn't interacted yet")
+    if pages < 5: tips.append("Boost engagement with product videos or discount banners")
+    if time < 15: tips.append("Offer free trial popup to increase time on site")
+    if income < 500: tips.append("Highlight budget-friendly options and payment plans")
+    if not tips: tips.append("Customer is highly engaged! Offer checkout incentive or limited-time deal")
+    return tips
+
+for customer in test_customers:
+    print(f"\n{customer['name']}:")
+    print(f"   Time on Site: {customer['time']:.1f} min | Pages: {customer['pages']} | Clicks: {customer['clicks']}")
+    print(f"   Age: {customer['age']} | Income: ${customer['income']}")
+    
+    features = np.array([[customer['time'], customer['pages'], customer['clicks'], customer['age'], customer['income']]])
+    
+    # Predict probability using the Keras model
+    probability_raw = final_model.predict(features, verbose=0)[0][0] 
+    
+    # Convert raw probability to binary prediction
+    prediction = int(probability_raw > 0.5)
+    
+    if prediction == 1:
+        print(f"   Prediction: WILL BUY (Confidence: {probability_raw*100:.1f}%)")
+    else:
+        print(f"   Prediction: WON'T BUY (Confidence: {(1 - probability_raw)*100:.1f}%)")
+    
+    print(f"\n   Recommendations:")
+    recommendations = get_recommendation(features[0])
+    for rec in recommendations:
+        print(f"      {rec}")
+
+
+
+
+
+# Final Summary
+print("\n" + "=" * 70)
+print("TRAINING SUMMARY - Final System Report")
+print("=" * 70)
+print(f"Dataset Used: {selected_filename}")
+print(f"Total Customers: {len(df)}")
+print(f"Best Model: {best_model}")
+print(f"Best Accuracy: {acc_dnn*100:.2f}%")
+# Removed Feature Importance as it's not a standard output of this type of DNN
+print("\nTraining and Deployment Complete.")
+print("=" * 70)
